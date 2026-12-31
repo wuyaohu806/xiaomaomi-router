@@ -119,9 +119,7 @@ jobs:
           sed -i 's#^include ../../luci.mk#include $(TOPDIR)/feeds/luci/luci.mk#' sdk/package/luci-app-xiaomaomi/Makefile; grep -n luci.mk sdk/package/luci-app-xiaomaomi/Makefile; cd sdk
           ./scripts/feeds update -a
           ./scripts/feeds install -a
-          printf 'CONFIG_PACKAGE_luci-app-xiaomaomi=m
-CONFIG_USE_APK=y
-' >> .config; make defconfig
+          printf 'CONFIG_PACKAGE_luci-app-xiaomaomi=m\nCONFIG_USE_APK=y\n' >> .config; make defconfig
           make package/luci-app-xiaomaomi/compile V=s -j"$(nproc)" > /tmp/make.log 2>&1 || { tail -n 200 /tmp/make.log; exit 1; }; tail -n 50 /tmp/make.log
           echo '--- built apk files ---'
           find bin -name '*.apk' -exec ls -lh {} \;
