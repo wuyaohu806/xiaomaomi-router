@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   build-and-release:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
@@ -116,11 +116,13 @@ jobs:
         run: |
           set -euo pipefail
           cp -r "$TOP" sdk/package/luci-app-xiaomaomi
-          cd sdk
+          sed -i 's#^include ../../luci.mk#include $(TOPDIR)/feeds/luci/luci.mk#' sdk/package/luci-app-xiaomaomi/Makefile; grep -n luci.mk sdk/package/luci-app-xiaomaomi/Makefile; cd sdk
           ./scripts/feeds update -a
           ./scripts/feeds install -a
-          make defconfig
-          make package/luci-app-xiaomaomi/compile V=s -j"$(nproc)"
+          printf 'CONFIG_PACKAGE_luci-app-xiaomaomi=m
+CONFIG_USE_APK=y
+' >> .config; make defconfig
+          make package/luci-app-xiaomaomi/compile V=s -j"$(nproc)" > /tmp/make.log 2>&1 || { tail -n 200 /tmp/make.log; exit 1; }; tail -n 50 /tmp/make.log
           echo '--- built apk files ---'
           find bin -name '*.apk' -exec ls -lh {} \;
           test -n "$(find bin -name 'luci-app-xiaomaomi*.apk' -print -quit)"
