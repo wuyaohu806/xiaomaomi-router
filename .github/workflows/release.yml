@@ -1,0 +1,66 @@
+name: Release router
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "inspect = only inspect base package; release = build and publish"
+        type: choice
+        required: true
+        default: inspect
+        options:
+          - inspect
+          - release
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BASE_TAG: router-v1.3
+      BASE_ASSET: xiaomaomi-router-v1.3.tar.gz
+      NEW_VERSION: "1.4"
+      RELEASE_TAG: router-v1.4
+      NEW_ASSET: xiaomaomi-router-v1.4.tar.gz
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download base package
+        run: |
+          set -euo pipefail
+          mkdir -p work/base work/pkg work/out
+          gh release download "$BASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$BASE_ASSET" --dir work/base
+          ls -l work/base
+          sha256sum "work/base/$BASE_ASSET"
+
+      - name: Inspect base package
+        run: |
+          set -euo pipefail
+          echo "=== tar contents ==="
+          tar -tzf "work/base/$BASE_ASSET"
+          tar -xzf "work/base/$BASE_ASSET" -C work/pkg
+          echo "=== top level ==="
+          ls -la work/pkg
+          echo "=== all files with sizes ==="
+          find work/pkg -type f -printf '%s %p\n' | sort -k2
+          echo "=== lan.js candidates ==="
+          find work/pkg -type f -name 'lan.js' -exec sha256sum {} \; -exec wc -c {} \;
+          echo "=== repo lan.js ==="
+          sha256sum htdocs/luci-static/resources/view/xiaomaomi/lan.js
+          wc -c htdocs/luci-static/resources/view/xiaomaomi/lan.js
+          echo "=== lines containing 1.3 (text files, excluding lan.js) ==="
+          grep -RInE --exclude='lan.js' '(^|[^0-9])1\.3([^0-9]|$)' work/pkg || true
+          echo "=== lines mentioning version (text files, excluding lan.js) ==="
+          grep -RInEi --exclude='lan.js' 'version' work/pkg | head -n 200 || true
+
+      - name: Build and publish
+        if: inputs.mode == 'release'
+        run: |
+          echo "Release step is enabled after inspecting the base package structure."
+          exit 1
+
+# trigger
+
