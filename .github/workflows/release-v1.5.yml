@@ -1,0 +1,145 @@
+name: Release router v1.5
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/release-v1.5.yml'
+      - 'xiaomaomi-router-v1.5-source.tar.gz'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-router-v1.5
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Extract and inspect complete v1.5 source
+        shell: bash
+        run: |
+          set -euo pipefail
+          ls -lh xiaomaomi-router-v1.5-source.tar.gz
+          mkdir -p work dist verify
+          tar -xzf xiaomaomi-router-v1.5-source.tar.gz -C work
+          echo '--- top level ---'
+          find work -mindepth 1 -maxdepth 2 -print | sort
+          TOP="$(find work -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+          test -n "$TOP"
+          test "$(basename "$TOP")" = '小猫咪-路由器版-Mac布局'
+          echo "TOP=$TOP" >> "$GITHUB_ENV"
+          echo "TOP=$TOP"
+          test -f "$TOP/Makefile"
+          echo '--- Makefile version lines ---'
+          grep -nE 'PKG_(NAME|VERSION|RELEASE)' "$TOP/Makefile" || true
+          echo '--- JS files ---'
+          find "$TOP" -type f -name '*.js' | sort
+          echo '--- generate-config candidates ---'
+          find "$TOP" -type f -iname '*generate-config*' | sort
+
+      - name: Validate v1.5 source contents
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo '== PKG_VERSION must be 1.5 =='
+          grep -E '^PKG_VERSION[[:space:]]*[:?]?=[[:space:]]*1\.5[[:space:]]*$' "$TOP/Makefile"
+          echo '== version file must be 1.5 =='
+          VF="$TOP/root/usr/share/xiaomaomi/version"
+          test -f "$VF"
+          cat "$VF"; echo
+          test "$(tr -d ' \t\r\n' < "$VF")" = '1.5'
+          echo '== six JS files show v1.5 and no v1.4 =='
+          mapfile -t JS < <(find "$TOP" -type f -path '*/view/xiaomaomi/*.js' | sort)
+          printf '%s\n' "${JS[@]}"
+          test "${#JS[@]}" -eq 6
+          for f in "${JS[@]}"; do
+            echo "-- $f"
+            grep -n 'v1\.5' "$f" | head -n 3
+            if grep -q 'v1\.4' "$f"; then echo "v1.4 residue in $f"; exit 1; fi
+          done
+          echo '== lan.js save button mounted =='
+          LAN="$(find "$TOP" -type f -name 'lan.js' | head -n 1)"
+          test -n "$LAN"; echo "$LAN"
+          grep -nE '保存|save|Save|appendChild|addEventListener|onclick|render' "$LAN" | head -n 80 || true
+          grep -q '保存' "$LAN"
+          grep -qiE 'save' "$LAN"
+          grep -qE 'appendChild|addEventListener|onclick|\.append\(|insertBefore|replaceChildren' "$LAN"
+          echo '== generate-config LAN rules insertion logic =='
+          GEN="$(find "$TOP" -type f -iname '*generate-config*' | head -n 1)"
+          test -n "$GEN"; echo "$GEN"
+          grep -nEi 'lan|局域|rules|insert|unshift|splice|prepend|优先|最前' "$GEN" | head -n 120 || true
+          grep -qiE 'lan|局域' "$GEN"
+          grep -qiE 'rules' "$GEN"
+          grep -qiE 'insert|unshift|splice|prepend|优先|最前|\+ *\[|\[.*\] *\+' "$GEN"
+          echo 'All source validations passed.'
+
+      - name: Build upgrade tarball and sha256
+        shell: bash
+        run: |
+          set -euo pipefail
+          tar -czf dist/xiaomaomi-router-v1.5-ImmortalWrt.tar.gz -C work '小猫咪-路由器版-Mac布局'
+          cd dist
+          sha256sum xiaomaomi-router-v1.5-ImmortalWrt.tar.gz > xiaomaomi-router-v1.5-ImmortalWrt.tar.gz.sha256
+          cat xiaomaomi-router-v1.5-ImmortalWrt.tar.gz.sha256
+          sha256sum -c xiaomaomi-router-v1.5-ImmortalWrt.tar.gz.sha256
+          cd ..
+          echo '--- upgrade tarball top entries ---'
+          tar -tzf dist/xiaomaomi-router-v1.5-ImmortalWrt.tar.gz | head -n 40
+          tar -xzf dist/xiaomaomi-router-v1.5-ImmortalWrt.tar.gz -C verify
+          test "$(tr -d ' \t\r\n' < 'verify/小猫咪-路由器版-Mac布局/root/usr/share/xiaomaomi/version')" = '1.5'
+          grep -E '^PKG_VERSION[[:space:]]*[:?]?=[[:space:]]*1\.5[[:space:]]*$' 'verify/小猫咪-路由器版-Mac布局/Makefile'
+          ls -lh dist/
+
+      - name: Install SDK build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang flex bison g++ gawk gcc-multilib g++-multilib gettext git libncurses-dev libssl-dev python3-setuptools rsync swig unzip zlib1g-dev file wget curl zstd
+
+      - name: Download ImmortalWrt 25.12.2 SDK
+        run: |
+          wget -q https://downloads.immortalwrt.org/releases/25.12.2/targets/x86/64/immortalwrt-sdk-25.12.2-x86-64_gcc-14.3.0_musl.Linux-x86_64.tar.zst
+          tar --zstd -xf immortalwrt-sdk-25.12.2-x86-64_gcc-14.3.0_musl.Linux-x86_64.tar.zst
+          mv immortalwrt-sdk-25.12.2-x86-64_gcc-14.3.0_musl.Linux-x86_64 sdk
+
+      - name: Build luci-app-xiaomaomi apk and zh-cn language pack
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp -r "$TOP" sdk/package/luci-app-xiaomaomi
+          cd sdk
+          ./scripts/feeds update luci
+          ./scripts/feeds install luci-base
+          make defconfig
+          make package/luci-app-xiaomaomi/compile V=s -j"$(nproc)"
+          echo '--- built apk files ---'
+          find bin -name '*.apk' -exec ls -lh {} \;
+          test -n "$(find bin -name 'luci-app-xiaomaomi*.apk' -print -quit)"
+          test -n "$(find bin -name 'luci-i18n-xiaomaomi-zh-cn*.apk' -print -quit)"
+          cp -v bin/packages/*/luci/luci-app-xiaomaomi*.apk ../dist/
+          cp -v bin/packages/*/luci/luci-i18n-xiaomaomi-zh-cn*.apk ../dist/
+          ls -lh ../dist/
+
+      - name: Publish Release router-v1.5
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: router-v1.5
+          name: 小猫咪 路由器版 v1.5
+          fail_on_unmatched_files: true
+          body: |
+            小猫咪 路由器版 v1.5
+
+            - 修复局域代理保存按钮恢复并增加校验
+            - 仅开内核模式下，局域代理名单规则插入运行副本最前面，优先级高于配置文件
+            - 显示版本统一为 v1.5
+            - 升级包：xiaomaomi-router-v1.5-ImmortalWrt.tar.gz（附同名 .sha256 校验文件）
+            - luci-app-xiaomaomi apk 与中文语言包基于 ImmortalWrt 25.12.2 SDK 编译
+          files: |
+            dist/xiaomaomi-router-v1.5-ImmortalWrt.tar.gz
+            dist/xiaomaomi-router-v1.5-ImmortalWrt.tar.gz.sha256
+            dist/*.apk
