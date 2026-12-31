@@ -68,7 +68,7 @@ jobs:
           curl -fL --retry 3 -o "$SDK_FILE" "$SDK_URL"
           echo "$SDK_SHA256  $SDK_FILE" | sha256sum -c -
           tar --zstd -xf "$SDK_FILE"
-          mv immortalwrt-sdk-* sdk
+          mv immortalwrt-sdk-*/ sdk
           ls sdk
 
       - name: 更新并安装 feeds
