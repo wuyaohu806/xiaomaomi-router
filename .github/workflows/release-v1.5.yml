@@ -122,11 +122,11 @@ jobs:
           printf 'CONFIG_PACKAGE_luci-app-xiaomaomi=m\nCONFIG_USE_APK=y\n' >> .config; make defconfig
           make package/luci-app-xiaomaomi/compile V=s -j"$(nproc)" > /tmp/make.log 2>&1 || { tail -n 200 /tmp/make.log; exit 1; }; tail -n 50 /tmp/make.log
           echo '--- built apk files ---'
-          find bin -name '*.apk' -exec ls -lh {} \;
+          find bin -name '*xiaomaomi*.apk' -exec ls -lh {} \;
           test -n "$(find bin -name 'luci-app-xiaomaomi*.apk' -print -quit)"
           test -n "$(find bin -name 'luci-i18n-xiaomaomi-zh-cn*.apk' -print -quit)"
-          cp -v bin/packages/*/luci/luci-app-xiaomaomi*.apk ../dist/
-          cp -v bin/packages/*/luci/luci-i18n-xiaomaomi-zh-cn*.apk ../dist/
+          find bin -name 'luci-app-xiaomaomi*.apk' -exec cp -v {} ../dist/ \;
+          find bin -name 'luci-i18n-xiaomaomi-zh-cn*.apk' -exec cp -v {} ../dist/ \;
           ls -lh ../dist/
 
       - name: Publish Release router-v1.5
