@@ -2,7 +2,7 @@ name: Build apk (ImmortalWrt 25.12.2)
 
 # 用 ImmortalWrt 25.12.2 SDK 编译 luci-app-xiaomaomi 的 .apk，
 # 并上传到 router-v1.4 Release 附件。
-# 包源码取自 router-v1.4 Release 的 luci-app-xiaomaomi-1.4.tar.gz
+# 包源码取自 router-v1.4 Release 的 xiaomaomi-router-v1.4-ImmortalWrt.tar.gz
 # （仓库 main 目前只有 htdocs/.../lan.js 与 README，完整包结构在该 tar 里），
 # 再用仓库 main 的 htdocs/ 覆盖，保证 lan.js 与 main 一致。
 on:
@@ -34,14 +34,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eux
-          gh release download "$RELEASE_TAG" --pattern 'luci-app-xiaomaomi-*.tar.gz' --dir dl
+          gh release download "$RELEASE_TAG" --pattern 'xiaomaomi-router-*.tar.gz' --dir dl
           ls -lh dl
           mkdir -p src
-          tar -xzf dl/luci-app-xiaomaomi-*.tar.gz -C src
+          tar -xzf dl/xiaomaomi-router-*.tar.gz -C src
           echo '--- 包内文件 ---'
           find src -type f | sort
-          MAKEFILE=$(find src -maxdepth 3 -name Makefile | head -n 1)
-          test -n "$MAKEFILE"
+          MAKEFILE=$(find src -maxdepth 5 -name Makefile | head -n 1)
+          if [ -z "$MAKEFILE" ]; then
+            echo '包内没有 Makefile，无法用 SDK 编译，请看上面的文件清单'
+            exit 1
+          fi
           SRC_DIR=$(dirname "$MAKEFILE")
           echo "SRC_DIR=$SRC_DIR" >> "$GITHUB_ENV"
           echo '--- Makefile ---'
@@ -81,7 +84,6 @@ jobs:
           mkdir -p sdk/package/luci-app-xiaomaomi
           cp -a "$SRC_DIR"/. sdk/package/luci-app-xiaomaomi/
           cd sdk/package/luci-app-xiaomaomi
-          # 若 Makefile 用相对路径 include luci.mk（feeds 布局），改成 SDK 绝对路径
           sed -i -E 's#include (\.\./)+luci\.mk#include $(TOPDIR)/feeds/luci/luci.mk#' Makefile
           grep -nE 'PKG_NAME|PKG_VERSION|PKG_RELEASE|LUCI_|luci\.mk|DEPENDS' Makefile || true
           find . -type f | sort
