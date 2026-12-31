@@ -1,0 +1,123 @@
+name: Build apk (ImmortalWrt 25.12.2)
+
+# 用 ImmortalWrt 25.12.2 SDK 编译 luci-app-xiaomaomi 的 .apk，
+# 并上传到 router-v1.4 Release 附件。
+# 包源码取自 router-v1.4 Release 的 luci-app-xiaomaomi-1.4.tar.gz
+# （仓库 main 目前只有 htdocs/.../lan.js 与 README，完整包结构在该 tar 里），
+# 再用仓库 main 的 htdocs/ 覆盖，保证 lan.js 与 main 一致。
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/build-apk.yml'
+      - 'htdocs/**'
+
+permissions:
+  contents: write
+
+env:
+  RELEASE_TAG: router-v1.4
+  SDK_FILE: immortalwrt-sdk-25.12.2-x86-64_gcc-14.3.0_musl.Linux-x86_64.tar.zst
+  SDK_URL: https://downloads.immortalwrt.org/releases/25.12.2/targets/x86/64/immortalwrt-sdk-25.12.2-x86-64_gcc-14.3.0_musl.Linux-x86_64.tar.zst
+  SDK_SHA256: 4d4631f134c2f27215a91aa7ef5bf9a01ea96c2450d3b8a5c38048c32462ac60
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 取 v1.4 包源码并查看结构
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eux
+          gh release download "$RELEASE_TAG" --pattern 'luci-app-xiaomaomi-*.tar.gz' --dir dl
+          ls -lh dl
+          mkdir -p src
+          tar -xzf dl/luci-app-xiaomaomi-*.tar.gz -C src
+          echo '--- 包内文件 ---'
+          find src -type f | sort
+          MAKEFILE=$(find src -maxdepth 3 -name Makefile | head -n 1)
+          test -n "$MAKEFILE"
+          SRC_DIR=$(dirname "$MAKEFILE")
+          echo "SRC_DIR=$SRC_DIR" >> "$GITHUB_ENV"
+          echo '--- Makefile ---'
+          cat "$MAKEFILE"
+          if [ -d htdocs ] && [ -d "$SRC_DIR/htdocs" ]; then
+            cp -a htdocs/. "$SRC_DIR/htdocs/"
+            echo '已用仓库 main 的 htdocs/ 覆盖包内 htdocs/'
+          fi
+
+      - name: 安装 SDK 编译依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential clang flex bison g++ gawk gcc-multilib gettext git \
+            libncurses-dev libssl-dev libelf-dev python3 python3-setuptools \
+            rsync swig unzip zlib1g-dev file wget curl zstd
+
+      - name: 下载并校验 ImmortalWrt 25.12.2 SDK
+        run: |
+          set -eux
+          curl -fL --retry 3 -o "$SDK_FILE" "$SDK_URL"
+          echo "$SDK_SHA256  $SDK_FILE" | sha256sum -c -
+          tar --zstd -xf "$SDK_FILE"
+          mv immortalwrt-sdk-* sdk
+          ls sdk
+
+      - name: 更新并安装 feeds
+        working-directory: sdk
+        run: |
+          set -eux
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: 放入 luci-app-xiaomaomi 包
+        run: |
+          set -eux
+          mkdir -p sdk/package/luci-app-xiaomaomi
+          cp -a "$SRC_DIR"/. sdk/package/luci-app-xiaomaomi/
+          cd sdk/package/luci-app-xiaomaomi
+          # 若 Makefile 用相对路径 include luci.mk（feeds 布局），改成 SDK 绝对路径
+          sed -i -E 's#include (\.\./)+luci\.mk#include $(TOPDIR)/feeds/luci/luci.mk#' Makefile
+          grep -nE 'PKG_NAME|PKG_VERSION|PKG_RELEASE|LUCI_|luci\.mk|DEPENDS' Makefile || true
+          find . -type f | sort
+
+      - name: 配置并编译 apk
+        working-directory: sdk
+        run: |
+          set -eux
+          make defconfig
+          echo 'CONFIG_PACKAGE_luci-app-xiaomaomi=m' >> .config
+          echo 'CONFIG_USE_APK=y' >> .config
+          make defconfig
+          grep -E 'CONFIG_PACKAGE_luci-app-xiaomaomi|CONFIG_USE_APK|CONFIG_TARGET_ARCH_PACKAGES' .config || true
+          make package/luci-app-xiaomaomi/compile V=s -j"$(nproc)" || \
+            make package/luci-app-xiaomaomi/compile V=s -j1
+
+      - name: 收集 apk
+        run: |
+          set -eux
+          mkdir -p dist
+          find sdk/bin -name '*xiaomaomi*.apk' -exec cp -v {} dist/ \;
+          ls -lh dist
+          test "$(find dist -name '*.apk' | wc -l)" -ge 1
+          file dist/*.apk
+          sha256sum dist/*.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: luci-app-xiaomaomi-apk
+          path: dist/*.apk
+          if-no-files-found: error
+
+      - name: 上传到 router-v1.4 Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eux
+          gh release upload "$RELEASE_TAG" dist/*.apk --clobber
+          gh release view "$RELEASE_TAG"
