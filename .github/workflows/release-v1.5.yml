@@ -60,20 +60,23 @@ jobs:
           test "${#JS[@]}" -eq 6
           for f in "${JS[@]}"; do
             echo "-- $f"
-            grep -n 'v1\.5' "$f" | head -n 3
+            grep -n 'v1\.5' "$f" > /tmp/js-v15.txt
+            head -n 3 /tmp/js-v15.txt
             if grep -q 'v1\.4' "$f"; then echo "v1.4 residue in $f"; exit 1; fi
           done
           echo '== lan.js save button mounted =='
           LAN="$(find "$TOP" -type f -name 'lan.js' | head -n 1)"
           test -n "$LAN"; echo "$LAN"
-          grep -nE '保存|save|Save|appendChild|addEventListener|onclick|render' "$LAN" | head -n 80 || true
+          grep -nE '保存|save|Save|appendChild|addEventListener|onclick|render' "$LAN" > /tmp/lan-grep.txt || true
+          head -n 80 /tmp/lan-grep.txt
           grep -q '保存' "$LAN"
           grep -qiE 'save' "$LAN"
           grep -qE 'appendChild|addEventListener|onclick|\.append\(|insertBefore|replaceChildren' "$LAN"
           echo '== generate-config LAN rules insertion logic =='
           GEN="$(find "$TOP" -type f -iname '*generate-config*' | head -n 1)"
           test -n "$GEN"; echo "$GEN"
-          grep -nEi 'lan|局域|rules|insert|unshift|splice|prepend|优先|最前' "$GEN" | head -n 120 || true
+          grep -nEi 'lan|局域|rules|insert|unshift|splice|prepend|优先|最前' "$GEN" > /tmp/gen-grep.txt || true
+          head -n 120 /tmp/gen-grep.txt
           grep -qiE 'lan|局域' "$GEN"
           grep -qiE 'rules' "$GEN"
           grep -qiE 'insert|unshift|splice|prepend|优先|最前|\+ *\[|\[.*\] *\+' "$GEN"
@@ -90,7 +93,8 @@ jobs:
           sha256sum -c xiaomaomi-router-v1.5-ImmortalWrt.tar.gz.sha256
           cd ..
           echo '--- upgrade tarball top entries ---'
-          tar -tzf dist/xiaomaomi-router-v1.5-ImmortalWrt.tar.gz | head -n 40
+          tar -tzf dist/xiaomaomi-router-v1.5-ImmortalWrt.tar.gz > /tmp/tar-list.txt
+          head -n 40 /tmp/tar-list.txt
           tar -xzf dist/xiaomaomi-router-v1.5-ImmortalWrt.tar.gz -C verify
           test "$(tr -d ' \t\r\n' < 'verify/小猫咪-路由器版-Mac布局/root/usr/share/xiaomaomi/version')" = '1.5'
           grep -E '^PKG_VERSION[[:space:]]*[:?]?=[[:space:]]*1\.5[[:space:]]*$' 'verify/小猫咪-路由器版-Mac布局/Makefile'
