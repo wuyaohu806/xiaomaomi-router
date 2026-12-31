@@ -21,10 +21,10 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       BASE_TAG: router-v1.3
-      BASE_ASSET: xiaomaomi-router-v1.3.tar.gz
+      BASE_ASSET: xiaomaomi-router-v1.3-ImmortalWrt.tar.gz
       NEW_VERSION: "1.4"
       RELEASE_TAG: router-v1.4
-      NEW_ASSET: xiaomaomi-router-v1.4.tar.gz
+      NEW_ASSET: xiaomaomi-router-v1.4-ImmortalWrt.tar.gz
     steps:
       - uses: actions/checkout@v4
 
@@ -61,6 +61,3 @@ jobs:
         run: |
           echo "Release step is enabled after inspecting the base package structure."
           exit 1
-
-# trigger
-
