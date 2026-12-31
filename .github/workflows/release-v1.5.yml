@@ -117,8 +117,8 @@ jobs:
           set -euo pipefail
           cp -r "$TOP" sdk/package/luci-app-xiaomaomi
           cd sdk
-          ./scripts/feeds update luci
-          ./scripts/feeds install luci-base
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
           make defconfig
           make package/luci-app-xiaomaomi/compile V=s -j"$(nproc)"
           echo '--- built apk files ---'
