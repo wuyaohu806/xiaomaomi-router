@@ -60,7 +60,7 @@ jobs:
           cat xiaomaomi-router-v1.6-ImmortalWrt.tar.gz.sha256
           sha256sum -c xiaomaomi-router-v1.6-ImmortalWrt.tar.gz.sha256
           cd ..
-          tar -tzf dist/xiaomaomi-router-v1.6-ImmortalWrt.tar.gz | head -n 40
+          tar -tzf dist/xiaomaomi-router-v1.6-ImmortalWrt.tar.gz > /tmp/tar-list.txt; head -n 40 /tmp/tar-list.txt
           tar -xzf dist/xiaomaomi-router-v1.6-ImmortalWrt.tar.gz -C verify
           top_entries=$(find verify -mindepth 1 -maxdepth 1 -printf '%f\n')
           test "$top_entries" = '小猫咪-路由器版-Mac布局'
