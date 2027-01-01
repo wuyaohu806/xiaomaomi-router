@@ -1,0 +1,129 @@
+name: Build and Release Router v1.6
+
+on:
+  push:
+    paths:
+      - '.github/workflows/release-v1.6.yml'
+      - 'xiaomaomi-router-v1.6-source.tar.gz'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Extract and verify source package
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f xiaomaomi-router-v1.6-source.tar.gz
+          rm -rf work dist
+          mkdir -p work dist
+          tar -xzf xiaomaomi-router-v1.6-source.tar.gz -C work
+          top_entries=$(find work -mindepth 1 -maxdepth 1 -printf '%f\n')
+          echo "Top-level entries: $top_entries"
+          test "$top_entries" = '小猫咪-路由器版-Mac布局'
+          src='work/小猫咪-路由器版-Mac布局'
+          test -f "$src/Makefile"
+          test -f "$src/root/usr/share/xiaomaomi/version"
+          test ! -e "$src/examples"
+          grep -Eq '^PKG_VERSION:=1\.6$' "$src/Makefile"
+          test "$(tr -d ' \r\n' < "$src/root/usr/share/xiaomaomi/version")" = '1.6'
+          mapfile -t js_files < <(find "$src/htdocs/luci-static/resources/view/xiaomaomi" -maxdepth 1 -type f -name '*.js' | sort)
+          echo "JS files (${#js_files[@]}):"
+          printf '%s\n' "${js_files[@]}"
+          test "${#js_files[@]}" -eq 6
+          for js in "${js_files[@]}"; do
+            grep -q 'v1\.6' "$js"
+            if grep -q 'v1\.5' "$js"; then
+              echo "Stale v1.5 found in $js" >&2
+              exit 1
+            fi
+          done
+          echo "SRC=$src" >> "$GITHUB_ENV"
+
+      - name: Build online upgrade package
+        shell: bash
+        run: |
+          set -euo pipefail
+          upgrade='dist/xiaomaomi-router-v1.6-ImmortalWrt.tar.gz'
+          tar --sort=name --owner=0 --group=0 --numeric-owner -czf "$upgrade" -C work '小猫咪-路由器版-Mac布局'
+          (cd dist && sha256sum xiaomaomi-router-v1.6-ImmortalWrt.tar.gz > xiaomaomi-router-v1.6-ImmortalWrt.tar.gz.sha256)
+          (cd dist && sha256sum -c xiaomaomi-router-v1.6-ImmortalWrt.tar.gz.sha256)
+          rm -rf verify-upgrade
+          mkdir verify-upgrade
+          tar -xzf "$upgrade" -C verify-upgrade
+          top_entries=$(find verify-upgrade -mindepth 1 -maxdepth 1 -printf '%f\n')
+          test "$top_entries" = '小猫咪-路由器版-Mac布局'
+          vsrc='verify-upgrade/小猫咪-路由器版-Mac布局'
+          grep -Eq '^PKG_VERSION:=1\.6$' "$vsrc/Makefile"
+          test "$(tr -d ' \r\n' < "$vsrc/root/usr/share/xiaomaomi/version")" = '1.6'
+          mapfile -t js_files < <(find "$vsrc/htdocs/luci-static/resources/view/xiaomaomi" -maxdepth 1 -type f -name '*.js' | sort)
+          test "${#js_files[@]}" -eq 6
+          for js in "${js_files[@]}"; do
+            grep -q 'v1\.6' "$js"
+            ! grep -q 'v1\.5' "$js"
+          done
+          ls -lh dist
+
+      - name: Download ImmortalWrt 25.12.2 SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk_url='https://downloads.immortalwrt.org/releases/25.12.2/targets/x86/64/immortalwrt-sdk-25.12.2-x86-64_gcc-14.3.0_musl.Linux-x86_64.tar.zst'
+          curl -fL --retry 3 "$sdk_url" -o sdk.tar.zst
+          mkdir sdk
+          tar --zstd -xf sdk.tar.zst -C sdk --strip-components=1
+          test -x sdk/scripts/feeds
+
+      - name: Build LuCI APK packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p sdk/package/luci-app-xiaomaomi
+          cp -a "$SRC/." sdk/package/luci-app-xiaomaomi/
+          cd sdk
+          ./scripts/feeds update luci packages
+          ./scripts/feeds install luci-base luci-compat
+          cat > .config <<'EOF'
+          CONFIG_TARGET_x86=y
+          CONFIG_TARGET_x86_64=y
+          CONFIG_TARGET_x86_64_DEVICE_generic=y
+          CONFIG_PACKAGE_luci-app-xiaomaomi=m
+          CONFIG_PACKAGE_luci-i18n-xiaomaomi-zh-cn=m
+          CONFIG_LUCI_LANG_zh_Hans=y
+          EOF
+          make defconfig
+          grep -q '^CONFIG_PACKAGE_luci-app-xiaomaomi=m' .config
+          grep -q '^CONFIG_PACKAGE_luci-i18n-xiaomaomi-zh-cn=m' .config
+          make package/luci-app-xiaomaomi/compile V=s -j"$(nproc)"
+          cd ..
+          mapfile -t apks < <(find sdk/bin -type f \( -name 'luci-app-xiaomaomi*.apk' -o -name 'luci-i18n-xiaomaomi-zh-cn*.apk' \) | sort)
+          printf 'APK: %s\n' "${apks[@]}"
+          test "${#apks[@]}" -ge 2
+          cp "${apks[@]}" dist/
+          ls -lh dist
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: router-v1.6
+          name: 小猫咪 路由器版 v1.6
+          make_latest: true
+          fail_on_unmatched_files: true
+          body: |
+            小猫咪路由器版 v1.6 发布。
+
+            - 在线自动更新升级包：xiaomaomi-router-v1.6-ImmortalWrt.tar.gz
+            - 升级包 SHA-256 校验文件：xiaomaomi-router-v1.6-ImmortalWrt.tar.gz.sha256
+            - ImmortalWrt 25.12.2 SDK 编译的 luci-app-xiaomaomi APK
+            - 中文语言包 luci-i18n-xiaomaomi-zh-cn APK
+          files: |
+            dist/xiaomaomi-router-v1.6-ImmortalWrt.tar.gz
+            dist/xiaomaomi-router-v1.6-ImmortalWrt.tar.gz.sha256
+            dist/*.apk
