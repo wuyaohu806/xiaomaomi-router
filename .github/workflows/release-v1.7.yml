@@ -1,180 +1,122 @@
-name: Build and release router v1.7
+name: Build and Release Router v1.7
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/release-v1.7.yml'
+      - 'xiaomaomi-router-v1.7-source.tar.gz'
 
 permissions:
   contents: write
 
+concurrency:
+  group: release-router-v1.7
+  cancel-in-progress: false
+
 jobs:
-  release:
+  build-and-release:
     runs-on: ubuntu-24.04
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Install build dependencies
+      - name: Extract and verify source package
+        shell: bash
+        run: |
+          set -euo pipefail
+          ls -lh xiaomaomi-router-v1.7-source.tar.gz
+          rm -rf work dist verify
+          mkdir -p work dist verify
+          tar -xzf xiaomaomi-router-v1.7-source.tar.gz -C work
+          top_entries=$(find work -mindepth 1 -maxdepth 1 -printf '%f\n')
+          echo "Top-level entries: $top_entries"
+          test "$top_entries" = '小猫咪-路由器版-Mac布局'
+          TOP='work/小猫咪-路由器版-Mac布局'
+          test -f "$TOP/Makefile"
+          test -f "$TOP/root/usr/share/xiaomaomi/version"
+          test ! -e "$TOP/examples"
+          grep -Eq '^PKG_VERSION:=1\.7$' "$TOP/Makefile"
+          test "$(tr -d ' \t\r\n' < "$TOP/root/usr/share/xiaomaomi/version")" = '1.7'
+          mapfile -t JS < <(find "$TOP" -type f -path '*/view/xiaomaomi/*.js' | sort)
+          printf '%s\n' "${JS[@]}"
+          test "${#JS[@]}" -eq 6
+          for f in "${JS[@]}"; do
+            grep -q 'v1\.7' "$f"
+            if grep -q 'v1\.6' "$f"; then
+              echo "Stale v1.6 found in $f" >&2
+              exit 1
+            fi
+          done
+          echo "TOP=$TOP" >> "$GITHUB_ENV"
+
+      - name: Build online upgrade package
+        shell: bash
+        run: |
+          set -euo pipefail
+          tar --sort=name --owner=0 --group=0 --numeric-owner -czf dist/xiaomaomi-router-v1.7-ImmortalWrt.tar.gz -C work '小猫咪-路由器版-Mac布局'
+          cd dist
+          sha256sum xiaomaomi-router-v1.7-ImmortalWrt.tar.gz > xiaomaomi-router-v1.7-ImmortalWrt.tar.gz.sha256
+          cat xiaomaomi-router-v1.7-ImmortalWrt.tar.gz.sha256
+          sha256sum -c xiaomaomi-router-v1.7-ImmortalWrt.tar.gz.sha256
+          cd ..
+          tar -tzf dist/xiaomaomi-router-v1.7-ImmortalWrt.tar.gz > /tmp/tar-list.txt; head -n 40 /tmp/tar-list.txt
+          tar -xzf dist/xiaomaomi-router-v1.7-ImmortalWrt.tar.gz -C verify
+          top_entries=$(find verify -mindepth 1 -maxdepth 1 -printf '%f\n')
+          test "$top_entries" = '小猫咪-路由器版-Mac布局'
+          test "$(tr -d ' \t\r\n' < 'verify/小猫咪-路由器版-Mac布局/root/usr/share/xiaomaomi/version')" = '1.7'
+          grep -Eq '^PKG_VERSION:=1\.7$' 'verify/小猫咪-路由器版-Mac布局/Makefile'
+          mapfile -t JS < <(find 'verify/小猫咪-路由器版-Mac布局' -type f -path '*/view/xiaomaomi/*.js' | sort)
+          test "${#JS[@]}" -eq 6
+          for f in "${JS[@]}"; do
+            grep -q 'v1\.7' "$f"
+            ! grep -q 'v1\.6' "$f"
+          done
+          ls -lh dist/
+
+      - name: Install SDK build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential clang flex bison g++ gawk gcc-multilib gettext git libncurses-dev libssl-dev python3-distutils rsync unzip zlib1g-dev file wget curl zstd
+          sudo apt-get install -y build-essential clang flex bison g++ gawk gcc-multilib g++-multilib gettext git libncurses-dev libssl-dev python3-setuptools rsync swig unzip zlib1g-dev file wget curl zstd
 
-      - name: Download ImmortalWrt SDK 25.12.2 x86/64
+      - name: Download ImmortalWrt 25.12.2 SDK
         run: |
-          set -eux
-          mkdir -p sdk dl
-          cd sdk
           wget -q https://downloads.immortalwrt.org/releases/25.12.2/targets/x86/64/immortalwrt-sdk-25.12.2-x86-64_gcc-14.3.0_musl.Linux-x86_64.tar.zst
-          tar --zstd -xf immortalwrt-sdk-25.12.2-x86-64_gcc-14.3.0_musl.Linux-x86_64.tar.zst --strip-components=1
-          rm immortalwrt-sdk-25.12.2-x86-64_gcc-14.3.0_musl.Linux-x86_64.tar.zst
+          tar --zstd -xf immortalwrt-sdk-25.12.2-x86-64_gcc-14.3.0_musl.Linux-x86_64.tar.zst
+          mv immortalwrt-sdk-25.12.2-x86-64_gcc-14.3.0_musl.Linux-x86_64 sdk
 
-      - name: Prepare package source from v1.7 tarball
+      - name: Build luci-app-xiaomaomi apk and zh-cn language pack
+        shell: bash
         run: |
-          set -eux
-          mkdir -p src
-          tar -xzf xiaomaomi-router-v1.7-source.tar.gz -C src
-          ls -la src
-          find src -maxdepth 2 -type f | head -100
-          PKG_DIR="$(find src -maxdepth 2 -type d -name 'luci-app-xiaomaomi' | head -1)"
-          if [ -z "$PKG_DIR" ]; then
-            PKG_DIR="$(find src -maxdepth 3 -type f -name Makefile -path '*luci-app-xiaomaomi*' -printf '%h\n' | head -1)"
-          fi
-          test -n "$PKG_DIR"
-          echo "PKG_DIR=$PKG_DIR"
-          rm -rf sdk/package/luci-app-xiaomaomi
-          cp -a "$PKG_DIR" sdk/package/luci-app-xiaomaomi
-          # force version 1.7 in Makefile (append override at end of variable section is unsafe; use sed)
-          sed -i -E 's/^PKG_VERSION:=.*/PKG_VERSION:=1.7/' sdk/package/luci-app-xiaomaomi/Makefile
-          grep -E '^PKG_(NAME|VERSION|RELEASE):=' sdk/package/luci-app-xiaomaomi/Makefile
-          # sanity: no stale 1.6 version strings in key files
-          grep -RInE '1\.6|v1\.6' sdk/package/luci-app-xiaomaomi/Makefile sdk/package/luci-app-xiaomaomi/root/etc/uci-defaults/ 2>/dev/null || true
-
-      - name: Create Chinese i18n package (luci-i18n-xiaomaomi-zh-cn)
-        run: |
-          set -eux
-          mkdir -p sdk/package/luci-i18n-xiaomaomi-zh-cn/po/zh_Hans
-          # reuse zh_Hans po from main package if present
-          PO_SRC="$(find sdk/package/luci-app-xiaomaomi -path '*po/zh_Hans/*.po' | head -1)"
-          echo "PO_SRC=$PO_SRC"
-          if [ -n "$PO_SRC" ]; then cp "$PO_SRC" sdk/package/luci-i18n-xiaomaomi-zh-cn/po/zh_Hans/xiaomaomi.po; fi
-          ls -la sdk/package/luci-i18n-xiaomaomi-zh-cn/po/zh_Hans/ || true
-          cat > sdk/package/luci-i18n-xiaomaomi-zh-cn/Makefile <<'EOF'
-          include $(TOPDIR)/rules.mk
-
-          PKG_NAME:=luci-i18n-xiaomaomi-zh-cn
-          PKG_VERSION:=1.7
-          PKG_RELEASE:=1
-          PKG_LICENSE:=MIT
-          PKG_MAINTAINER:=xiaomaomi
-
-          include $(INCLUDE_DIR)/package.mk
-
-          define Package/luci-i18n-xiaomaomi-zh-cn
-            SECTION:=luci
-            CATEGORY:=LuCI
-            SUBMENU:=3. Applications
-            TITLE:=LuCI Support for xiaomaomi (Chinese)
-            DEPENDS:=+luci-app-xiaomaomi +luci-base
-            PKGARCH:=all
-          endef
-
-          define Package/luci-i18n-xiaomaomi-zh-cn/description
-            Chinese translation for luci-app-xiaomaomi.
-          endef
-
-          define Build/Prepare
-          endef
-
-          define Build/Configure
-          endef
-
-          define Build/Compile
-          	if [ -f ./po/zh_Hans/xiaomaomi.po ]; then \
-          	  mkdir -p $(PKG_BUILD_DIR); \
-          	  $(STAGING_DIR_HOST)/bin/po2lmo ./po/zh_Hans/xiaomaomi.po $(PKG_BUILD_DIR)/xiaomaomi.zh-cn.lmo || true; \
-          	fi
-          endef
-
-          define Package/luci-i18n-xiaomaomi-zh-cn/install
-          	$(INSTALL_DIR) $(1)/usr/lib/lua/luci/i18n
-          	if [ -f $(PKG_BUILD_DIR)/xiaomaomi.zh-cn.lmo ]; then \
-          	  $(INSTALL_DATA) $(PKG_BUILD_DIR)/xiaomaomi.zh-cn.lmo $(1)/usr/lib/lua/luci/i18n/; \
-          	fi
-          endef
-
-          $(eval $(call BuildPackage,luci-i18n-xiaomaomi-zh-cn))
-          EOF
-          cat sdk/package/luci-i18n-xiaomaomi-zh-cn/Makefile
-
-      - name: Configure SDK feeds and build packages (apk)
-        working-directory: sdk
-        run: |
-          set -eux
+          set -euo pipefail
+          cp -r "$TOP" sdk/package/luci-app-xiaomaomi
+          sed -i 's#^include ../../luci.mk#include $(TOPDIR)/feeds/luci/luci.mk#' sdk/package/luci-app-xiaomaomi/Makefile; grep -n luci.mk sdk/package/luci-app-xiaomaomi/Makefile; cd sdk
           ./scripts/feeds update -a
-          ./scripts/feeds install luci-base luci-compat luci-lib-ipkg curl ca-bundle || true
-          cat > .config <<'EOF'
-          CONFIG_TARGET_x86=y
-          CONFIG_TARGET_x86_64=y
-          CONFIG_TARGET_x86_64_DEVICE_generic=y
-          CONFIG_PACKAGE_luci-app-xiaomaomi=m
-          CONFIG_PACKAGE_luci-i18n-xiaomaomi-zh-cn=m
-          CONFIG_USE_APK=y
-          EOF
-          make defconfig
-          grep -E 'CONFIG_PACKAGE_luci-(app-xiaomaomi|i18n-xiaomaomi)|CONFIG_USE_APK' .config || true
-          make package/luci-app-xiaomaomi/compile V=s -j$(nproc)
-          make package/luci-i18n-xiaomaomi-zh-cn/compile V=s -j$(nproc) || echo "i18n build failed, will check artifacts"
-          find bin -type f \( -name '*xiaomaomi*.apk' -o -name '*xiaomaomi*.ipk' \) -ls
+          ./scripts/feeds install -a
+          printf 'CONFIG_PACKAGE_luci-app-xiaomaomi=m\nCONFIG_USE_APK=y\n' >> .config; make defconfig
+          make package/luci-app-xiaomaomi/compile V=s -j"$(nproc)" > /tmp/make.log 2>&1 || { tail -n 200 /tmp/make.log; exit 1; }; tail -n 50 /tmp/make.log
+          echo '--- built apk files ---'
+          find bin -name '*xiaomaomi*.apk' -exec ls -lh {} \;
+          test -n "$(find bin -name 'luci-app-xiaomaomi*.apk' -print -quit)"
+          test -n "$(find bin -name 'luci-i18n-xiaomaomi-zh-cn*.apk' -print -quit)"
+          find bin -name 'luci-app-xiaomaomi*.apk' -exec cp -v {} ../dist/ \;
+          find bin -name 'luci-i18n-xiaomaomi-zh-cn*.apk' -exec cp -v {} ../dist/ \;
+          ls -lh ../dist/
 
-      - name: Assemble upgrade tarball and checksums
-        run: |
-          set -eux
-          mkdir -p release-assets staging
-          # collect apk/ipk
-          find sdk/bin -type f \( -name '*xiaomaomi*.apk' -o -name '*xiaomaomi*.ipk' \) -exec cp -v {} release-assets/ \;
-          ls -lh release-assets/
-          # upgrade tarball: package source tree (installable contents) + version marker
-          mkdir -p staging/xiaomaomi-router-v1.7
-          cp -a sdk/package/luci-app-xiaomaomi staging/xiaomaomi-router-v1.7/
-          cp -a sdk/package/luci-i18n-xiaomaomi-zh-cn staging/xiaomaomi-router-v1.7/ || true
-          cp -v release-assets/*.apk staging/xiaomaomi-router-v1.7/ 2>/dev/null || true
-          echo "1.7" > staging/xiaomaomi-router-v1.7/VERSION
-          tar -czf release-assets/xiaomaomi-router-v1.7-upgrade.tar.gz -C staging xiaomaomi-router-v1.7
-          cd release-assets
-          sha256sum xiaomaomi-router-v1.7-upgrade.tar.gz > xiaomaomi-router-v1.7-upgrade.tar.gz.sha256
-          sha256sum * > SHA256SUMS.txt || true
-          ls -lh
-          cat *.sha256 SHA256SUMS.txt
-
-      - name: Verify artifacts
-        run: |
-          set -eux
-          ls -lh release-assets/
-          test -f release-assets/xiaomaomi-router-v1.7-upgrade.tar.gz
-          test -f release-assets/xiaomaomi-router-v1.7-upgrade.tar.gz.sha256
-          ls release-assets/*xiaomaomi*.apk
-          tar -tzf release-assets/xiaomaomi-router-v1.7-upgrade.tar.gz | head -50
-
-      - name: Publish GitHub Release router-v1.7 (Latest)
+      - name: Publish Release router-v1.7
         uses: softprops/action-gh-release@v2
         with:
           tag_name: router-v1.7
-          name: 小猫咪路由器版 v1.7
-          draft: false
-          prerelease: false
-          make_latest: "true"
-          generate_release_notes: false
+          name: 小猫咪 路由器版 v1.7
+          make_latest: true
+          fail_on_unmatched_files: true
           body: |
-            ## 小猫咪路由器版 v1.7
+            小猫咪 路由器版 v1.7
 
-            - 基于 ImmortalWrt 25.12.2 SDK（x86/64）编译
-            - 升级包：`xiaomaomi-router-v1.7-upgrade.tar.gz`（含 SHA256 校验文件）
-            - APK 安装包：`luci-app-xiaomaomi` 及中文语言包 `luci-i18n-xiaomaomi-zh-cn`（见下方附件）
-            - 旧版本 Release 保留不变
-
-            ### 附件说明
-            - `xiaomaomi-router-v1.7-upgrade.tar.gz`：升级包
-            - `xiaomaomi-router-v1.7-upgrade.tar.gz.sha256`：升级包 SHA256
-            - `*.apk`：ImmortalWrt 25.12.2 (apk) 安装包，含中文语言包
-            - `SHA256SUMS.txt`：全部附件校验和
+            - 显示版本统一为 v1.7
+            - 升级包：xiaomaomi-router-v1.7-ImmortalWrt.tar.gz（附同名 .sha256 校验文件）
+            - luci-app-xiaomaomi apk 与中文语言包基于 ImmortalWrt 25.12.2 SDK 编译
           files: |
-            release-assets/*
+            dist/xiaomaomi-router-v1.7-ImmortalWrt.tar.gz
+            dist/xiaomaomi-router-v1.7-ImmortalWrt.tar.gz.sha256
+            dist/*.apk
